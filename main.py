@@ -1,3 +1,4 @@
+import glob
 import os
 import random
 import subprocess
@@ -22,8 +23,13 @@ def fetch_love_poem():
     return title, author, body
 
 def create_video(title, author, body, output_path="output.mp4"):
-    if os.path.exists("assets/background.jpg"):
-        img = Image.open("assets/background.jpg").resize((1080, 1920))
+    # Automatically find any .jpg or .png background in your repo
+    bg_files = [
+        f for f in (glob.glob("**/*.jpg", recursive=True) + glob.glob("**/*.png", recursive=True))
+        if os.path.basename(f) != "frame.png"
+    ]
+    if bg_files:
+        img = Image.open(bg_files[0]).convert("RGB").resize((1080, 1920))
     else:
         img = Image.new("RGB", (1080, 1920), color=(25, 20, 30))
 
@@ -38,14 +44,18 @@ def create_video(title, author, body, output_path="output.mp4"):
                         font=body_font, anchor="mm", align="center", spacing=14)
     img.save("frame.png")
 
-    if os.path.exists("assets/music.mp3"):
+    # Automatically find any .mp3 file in your repo
+    music_files = glob.glob("**/*.mp3", recursive=True)
+    if music_files:
+        print(f"Using music: {music_files[0]}")
         cmd = [
             "ffmpeg", "-y", "-loop", "1", "-i", "frame.png",
-            "-i", "assets/music.mp3", "-t", "10",
+            "-i", music_files[0], "-t", "10",
             "-vf", "format=yuv420p", "-c:v", "libx264", "-c:a", "aac",
             "-shortest", "-r", "30", output_path
         ]
     else:
+        print("No .mp3 file found, creating silent video.")
         cmd = [
             "ffmpeg", "-y", "-loop", "1", "-i", "frame.png",
             "-t", "10", "-vf", "format=yuv420p",
