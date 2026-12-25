@@ -23,49 +23,74 @@ def fetch_love_poem():
     return title, author, body
 
 def create_video(title, author, body, output_path="output.mp4"):
-    # Automatically find any .jpg or .png background in your repo
+    # 1. Prepare the moving background layer (slightly larger than 1080x1920 so it can sway)
     bg_files = [
         f for f in (glob.glob("**/*.jpg", recursive=True) + glob.glob("**/*.png", recursive=True))
-        if os.path.basename(f) != "frame.png"
+        if os.path.basename(f) not in ("frame.png", "bg.png", "text.png")
     ]
     if bg_files:
-        img = Image.open(bg_files[0]).convert("RGB").resize((1080, 1920))
+        bg = Image.open(bg_files[0]).convert("RGB").resize((1140, 2026))
     else:
-        img = Image.new("RGB", (1080, 1920), color=(25, 20, 30))
+        bg = Image.new("RGB", (1140, 2026), color=(25, 20, 30))
+    bg.save("bg.png")
 
-    draw = ImageDraw.Draw(img)
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
-    body_font = ImageFont.truetype(font_path, 40)
+    # 2. Pick a random aesthetic text theme
+    themes = [
+        {"title": (255, 215, 130, 255), "body": (255, 252, 245, 255), "author": (220, 200, 170, 255)}, # Warm Gold
+        {"title": (255, 182, 193, 255), "body": (255, 255, 255, 255), "author": (240, 210, 220, 255)}, # Soft Rose
+        {"title": (255, 255, 255, 255), "body": (240, 240, 245, 255), "author": (190, 200, 215, 255)}, # Ivory Classic
+        {"title": (255, 195, 113, 255), "body": (255, 248, 240, 255), "author": (235, 190, 150, 255)}, # Amber Glow
+    ]
+    theme = random.choice(themes)
 
-    wrapped_body = "\n".join(textwrap.fill(line, width=36) for line in body.split("\n"))
-    full_text = f"{title}\n\n{wrapped_body}\n\n— {author}"
+    # 3. Create a transparent, completely still text layer (1080x1920)
+    txt_layer = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(txt_layer)
 
-    draw.multiline_text((540, 960), full_text, fill=(255, 255, 255),
-                        font=body_font, anchor="mm", align="center", spacing=14)
-    img.save("frame.png")
+    title_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", 52)
+    body_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 40)
+    author_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf", 36)
 
-    # Gentle handheld shake/sway filter (zooms slightly to 1140x2026 and floats a 1080x1920 window)
-    motion_filter = (
-        "scale=1140:2026,"
-        "crop=1080:1920:x='(iw-ow)/2+12*sin(t*1.8)':y='(ih-oh)/2+12*cos(t*1.4)',"
-        "format=yuv420p"
+    wrapped_title = textwrap.fill(title, width=24)
+    wrapped_body = "\n".join(textwrap.fill(line, width=34) for line in body.split("\n"))
+    author_text = f"— {author}"
+
+    # Helper to draw centered text with a soft drop shadow for readability
+    def draw_with_shadow(pos, text, font, fill, spacing=14):
+        x, y = pos
+        draw.multiline_text((x + 3, y + 3), text, fill=(0, 0, 0, 180), font=font, anchor="mm", align="center", spacing=spacing)
+        draw.multiline_text((x, y), text, fill=fill, font=font, anchor="mm", align="center", spacing=spacing)
+
+    draw_with_shadow((540, 500), wrapped_title, title_font, theme["title"], spacing=12)
+    draw_with_shadow((540, 980), wrapped_body, body_font, theme["body"], spacing=16)
+    draw_with_shadow((540, 1460), author_text, author_font, theme["author"], spacing=10)
+    txt_layer.save("text.png")
+
+    # 4. Move ONLY the background, then overlay the still text on top
+    filter_complex = (
+        "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
+        "[bg][1:v]overlay=0:0,format=yuv420p[outv]"
     )
 
     music_files = glob.glob("**/*.mp3", recursive=True)
     if music_files:
         print(f"Using music: {music_files[0]}")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
-            "-i", music_files[0], "-t", "10",
-            "-vf", motion_filter, "-c:v", "libx264", "-c:a", "aac",
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
+            "-i", "text.png", "-i", music_files[0],
+            "-filter_complex", filter_complex,
+            "-map", "[outv]", "-map", "2:a",
+            "-t", "10", "-c:v", "libx264", "-c:a", "aac",
             "-shortest", "-r", "30", output_path
         ]
     else:
         print("No .mp3 file found, creating silent video.")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
-            "-t", "10", "-vf", motion_filter,
-            "-c:v", "libx264", "-r", "30", output_path
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
+            "-i", "text.png",
+            "-filter_complex", filter_complex,
+            "-map", "[outv]",
+            "-t", "10", "-c:v", "libx264", "-r", "30", output_path
         ]
     subprocess.run(cmd, check=True)
     return output_path
