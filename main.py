@@ -44,21 +44,27 @@ def create_video(title, author, body, output_path="output.mp4"):
                         font=body_font, anchor="mm", align="center", spacing=14)
     img.save("frame.png")
 
-    # Automatically find any .mp3 file in your repo
+    # Gentle handheld shake/sway filter (zooms slightly to 1140x2026 and floats a 1080x1920 window)
+    motion_filter = (
+        "scale=1140:2026,"
+        "crop=1080:1920:x='(iw-ow)/2+12*sin(t*1.8)':y='(ih-oh)/2+12*cos(t*1.4)',"
+        "format=yuv420p"
+    )
+
     music_files = glob.glob("**/*.mp3", recursive=True)
     if music_files:
         print(f"Using music: {music_files[0]}")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-i", "frame.png",
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
             "-i", music_files[0], "-t", "10",
-            "-vf", "format=yuv420p", "-c:v", "libx264", "-c:a", "aac",
+            "-vf", motion_filter, "-c:v", "libx264", "-c:a", "aac",
             "-shortest", "-r", "30", output_path
         ]
     else:
         print("No .mp3 file found, creating silent video.")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-i", "frame.png",
-            "-t", "10", "-vf", "format=yuv420p",
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
+            "-t", "10", "-vf", motion_filter,
             "-c:v", "libx264", "-r", "30", output_path
         ]
     subprocess.run(cmd, check=True)
