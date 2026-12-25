@@ -278,6 +278,17 @@ if __name__ == "__main__":
     video_file = create_video(title, author, lines)
     caption = f"Poem: {title}\nBy: {author}\n\n#poetry #quotes #deepthoughts #lovepoem #reels"
 
-    upload_to_youtube(video_file, title, author)
-    post_to_facebook_reels(video_file, caption)
-    post_to_instagram_reels(video_file, caption)
+    try:
+        upload_to_youtube(video_file, title, author)
+    except Exception as e:
+        print("YouTube upload failed (continuing to Meta):", e)
+
+    try:
+        post_to_facebook_reels(video_file, caption)
+    except Exception as e:
+        print("Facebook upload failed:", e)
+
+    try:
+        post_to_instagram_reels(video_file, caption)
+    except Exception as e:
+        print("Instagram upload failed:", e)
