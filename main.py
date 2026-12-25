@@ -19,7 +19,6 @@ def find_media_files():
     bg_files = []
     music_files = []
     for root, dirs, files in os.walk("."):
-        # Skip hidden folders like .git and .github
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for f in files:
             if f.lower() in IGNORE_FILES:
@@ -47,15 +46,14 @@ def fetch_love_poem():
 def create_video(title, author, body, output_path="output.mp4"):
     bg_files, music_files = find_media_files()
 
-    # 1. Randomly pick one background from all uploaded images
+    # 1. Randomly pick one still background (1080x1920)
     if bg_files:
         chosen_bg = random.choice(bg_files)
         print(f"Chosen background ({len(bg_files)} available): {chosen_bg}")
-        bg = Image.open(chosen_bg).convert("RGB").resize((1140, 2026))
+        bg = Image.open(chosen_bg).convert("RGBA").resize((1080, 1920))
     else:
         print("No background images found, using solid color.")
-        bg = Image.new("RGB", (1140, 2026), color=(25, 20, 30))
-    bg.save("bg.png")
+        bg = Image.new("RGBA", (1080, 1920), color=(25, 20, 30, 255))
 
     # 2. Pick a random aesthetic text theme
     themes = [
@@ -66,7 +64,7 @@ def create_video(title, author, body, output_path="output.mp4"):
     ]
     theme = random.choice(themes)
 
-    # 3. Create a transparent, completely still text layer (1080x1920)
+    # 3. Draw text onto a transparent layer and merge it onto the still background
     txt_layer = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
     draw = ImageDraw.Draw(txt_layer)
 
@@ -86,33 +84,26 @@ def create_video(title, author, body, output_path="output.mp4"):
     draw_with_shadow((540, 500), wrapped_title, title_font, theme["title"], spacing=12)
     draw_with_shadow((540, 980), wrapped_body, body_font, theme["body"], spacing=16)
     draw_with_shadow((540, 1460), author_text, author_font, theme["author"], spacing=10)
-    txt_layer.save("text.png")
 
-    # 4. Move ONLY the background, then overlay the still text on top
-    filter_complex = (
-        "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
-        "[bg][1:v]overlay=0:0,format=yuv420p[outv]"
-    )
+    final_frame = Image.alpha_composite(bg, txt_layer).convert("RGB")
+    final_frame.save("frame.png")
 
-    # 5. Randomly pick one music track from all uploaded audio files
+    # 4. Render still video with randomly chosen music
     if music_files:
         chosen_music = random.choice(music_files)
         print(f"Chosen music ({len(music_files)} available): {chosen_music}")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
-            "-i", "text.png", "-stream_loop", "-1", "-i", chosen_music,
-            "-filter_complex", filter_complex,
-            "-map", "[outv]", "-map", "2:a",
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
+            "-stream_loop", "-1", "-i", chosen_music,
+            "-vf", "format=yuv420p",
             "-t", VIDEO_DURATION, "-c:v", "libx264", "-c:a", "aac",
             "-r", "30", output_path
         ]
     else:
         print("No music files found, creating silent video.")
         cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
-            "-i", "text.png",
-            "-filter_complex", filter_complex,
-            "-map", "[outv]",
+            "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "frame.png",
+            "-vf", "format=yuv420p",
             "-t", VIDEO_DURATION, "-c:v", "libx264", "-r", "30", output_path
         ]
     subprocess.run(cmd, check=True)
