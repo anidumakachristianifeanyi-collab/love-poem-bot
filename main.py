@@ -11,10 +11,10 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# Newer, natural deep male voice (no heavy pitch-shifting = no robotic artifacts)
-VOICE_NAME = "en-US-BrianMultilingualNeural"
-VOICE_RATE = "-8%"
-VOICE_PITCH = "-2Hz"
+# Soft, warm, calm male storyteller voice
+VOICE_NAME = "en-US-AndrewMultilingualNeural"
+VOICE_RATE = "-14%"
+VOICE_PITCH = "-3Hz"
 
 def fetch_love_poem():
     res = requests.get("https://poetrydb.org/title/love", timeout=15)
@@ -30,7 +30,7 @@ def fetch_love_poem():
     return title, author, body
 
 def generate_voiceover(title, author, body, output_audio="voice.mp3"):
-    # Add natural breathing pauses between lines for a human reading cadence
+    # Add natural breathing pauses between lines for a calm reading cadence
     paced_body = "\n".join(
         line if line.strip().endswith((".", ",", "!", "?", ";", ":")) else f"{line},"
         for line in body.split("\n") if line.strip()
@@ -54,7 +54,7 @@ def generate_voiceover(title, author, body, output_audio="voice.mp3"):
     return output_audio, f"{total_duration:.2f}"
 
 def create_video(title, author, body, output_path="output.mp4"):
-    # 1. Generate the human-like deep male voiceover
+    # 1. Generate the soft, calm male voiceover
     voice_file, duration = generate_voiceover(title, author, body)
     print(f"Generated voiceover ({duration}s)")
 
@@ -102,8 +102,8 @@ def create_video(title, author, body, output_path="output.mp4"):
     draw_with_shadow((540, 1460), author_text, author_font, theme["author"], spacing=10)
     txt_layer.save("text.png")
 
-    # 5. Studio podcast-mic EQ on voice (warm bass boost + soft treble + compression)
-    voice_eq = "adelay=600|600,bass=g=6:f=110:w=0.6,treble=g=-2:f=4500,acompressor=threshold=-18dB:ratio=3:attack=20:release=200,apad,volume=1.35"
+    # 5. Soft, gentle EQ (warm low-end, softened highs, no harsh compression)
+    voice_eq = "adelay=700|700,bass=g=4:f=100:w=0.6,treble=g=-4:f=3500,apad,volume=1.05"
 
     music_files = [
         f for f in glob.glob("**/*.mp3", recursive=True)
@@ -116,7 +116,7 @@ def create_video(title, author, body, output_path="output.mp4"):
             "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
             "[bg][1:v]overlay=0:0,format=yuv420p[outv];"
             f"[2:a]{voice_eq}[v];"
-            "[3:a]volume=0.16[m];"
+            "[3:a]volume=0.14[m];"
             "[v][m]amix=inputs=2:duration=shortest[outa]"
         )
         cmd = [
