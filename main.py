@@ -1,13 +1,20 @@
+import asyncio
 import glob
 import os
 import random
 import subprocess
 import textwrap
+import edge_tts
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
+# Deep male voice settings (you can tweak pitch to "-12Hz" for even deeper)
+VOICE_NAME = "en-US-ChristopherNeural"
+VOICE_RATE = "-10%"
+VOICE_PITCH = "-8Hz"
 
 def fetch_love_poem():
     res = requests.get("https://poetrydb.org/title/love", timeout=15)
@@ -22,19 +29,45 @@ def fetch_love_poem():
     body = "\n".join(poem["lines"])
     return title, author, body
 
+def generate_voiceover(title, author, body, output_audio="voice.mp3"):
+    spoken_text = f"{title}.\n\n{body}\n\nBy {author}."
+    async def _save():
+        communicate = edge_tts.Communicate(
+            spoken_text, voice=VOICE_NAME, rate=VOICE_RATE, pitch=VOICE_PITCH
+        )
+        await communicate.save(output_audio)
+    asyncio.run(_save())
+
+    # Measure exact length of the voiceover using ffprobe
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", output_audio],
+        capture_output=True, text=True, check=True
+    )
+    voice_duration = float(result.stdout.strip())
+    # Add 2 seconds of breathing room, minimum 15s, max 58s (YouTube Shorts limit)
+    total_duration = min(max(voice_duration + 2.0, 15.0), 58.0)
+    return output_audio, f"{total_duration:.2f}"
+
 def create_video(title, author, body, output_path="output.mp4"):
-    # 1. Prepare the moving background layer (slightly larger than 1080x1920 so it can sway)
+    # 1. Generate the deep male voiceover
+    voice_file, duration = generate_voiceover(title, author, body)
+    print(f"Generated voiceover ({duration}s)")
+
+    # 2. Randomly pick one background from all .jpg/.png files in your repo
     bg_files = [
         f for f in (glob.glob("**/*.jpg", recursive=True) + glob.glob("**/*.png", recursive=True))
         if os.path.basename(f) not in ("frame.png", "bg.png", "text.png")
     ]
     if bg_files:
-        bg = Image.open(bg_files[0]).convert("RGB").resize((1140, 2026))
+        chosen_bg = random.choice(bg_files)
+        print(f"Using background: {chosen_bg}")
+        bg = Image.open(chosen_bg).convert("RGB").resize((1140, 2026))
     else:
         bg = Image.new("RGB", (1140, 2026), color=(25, 20, 30))
     bg.save("bg.png")
 
-    # 2. Pick a random aesthetic text theme
+    # 3. Pick a random aesthetic text theme
     themes = [
         {"title": (255, 215, 130, 255), "body": (255, 252, 245, 255), "author": (220, 200, 170, 255)}, # Warm Gold
         {"title": (255, 182, 193, 255), "body": (255, 255, 255, 255), "author": (240, 210, 220, 255)}, # Soft Rose
@@ -43,7 +76,7 @@ def create_video(title, author, body, output_path="output.mp4"):
     ]
     theme = random.choice(themes)
 
-    # 3. Create a transparent, completely still text layer (1080x1920)
+    # 4. Create a transparent, completely still text layer (1080x1920)
     txt_layer = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
     draw = ImageDraw.Draw(txt_layer)
 
@@ -55,7 +88,6 @@ def create_video(title, author, body, output_path="output.mp4"):
     wrapped_body = "\n".join(textwrap.fill(line, width=34) for line in body.split("\n"))
     author_text = f"— {author}"
 
-    # Helper to draw centered text with a soft drop shadow for readability
     def draw_with_shadow(pos, text, font, fill, spacing=14):
         x, y = pos
         draw.multiline_text((x + 3, y + 3), text, fill=(0, 0, 0, 180), font=font, anchor="mm", align="center", spacing=spacing)
@@ -66,31 +98,42 @@ def create_video(title, author, body, output_path="output.mp4"):
     draw_with_shadow((540, 1460), author_text, author_font, theme["author"], spacing=10)
     txt_layer.save("text.png")
 
-    # 4. Move ONLY the background, then overlay the still text on top
-    filter_complex = (
-        "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
-        "[bg][1:v]overlay=0:0,format=yuv420p[outv]"
-    )
-
-    music_files = glob.glob("**/*.mp3", recursive=True)
+    # 5. Mix moving background + still text + voiceover + soft background music
+    music_files = [
+        f for f in glob.glob("**/*.mp3", recursive=True)
+        if os.path.basename(f) != "voice.mp3"
+    ]
     if music_files:
-        print(f"Using music: {music_files[0]}")
+        chosen_music = random.choice(music_files)
+        print(f"Using music: {chosen_music}")
+        filter_complex = (
+            "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
+            "[bg][1:v]overlay=0:0,format=yuv420p[outv];"
+            "[2:a]adelay=500|500,apad,volume=1.3[v];"
+            "[3:a]volume=0.18[m];"
+            "[v][m]amix=inputs=2:duration=shortest[outa]"
+        )
         cmd = [
             "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
-            "-i", "text.png", "-i", music_files[0],
+            "-i", "text.png", "-i", voice_file, "-stream_loop", "-1", "-i", chosen_music,
             "-filter_complex", filter_complex,
-            "-map", "[outv]", "-map", "2:a",
-            "-t", "10", "-c:v", "libx264", "-c:a", "aac",
-            "-shortest", "-r", "30", output_path
+            "-map", "[outv]", "-map", "[outa]",
+            "-t", duration, "-c:v", "libx264", "-c:a", "aac",
+            "-r", "30", output_path
         ]
     else:
-        print("No .mp3 file found, creating silent video.")
+        filter_complex = (
+            "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
+            "[bg][1:v]overlay=0:0,format=yuv420p[outv];"
+            "[2:a]adelay=500|500,apad,volume=1.3[outa]"
+        )
         cmd = [
             "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
-            "-i", "text.png",
+            "-i", "text.png", "-i", voice_file,
             "-filter_complex", filter_complex,
-            "-map", "[outv]",
-            "-t", "10", "-c:v", "libx264", "-r", "30", output_path
+            "-map", "[outv]", "-map", "[outa]",
+            "-t", duration, "-c:v", "libx264", "-c:a", "aac",
+            "-r", "30", output_path
         ]
     subprocess.run(cmd, check=True)
     return output_path
