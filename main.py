@@ -11,10 +11,10 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# Deep male voice settings (you can tweak pitch to "-12Hz" for even deeper)
-VOICE_NAME = "en-US-ChristopherNeural"
-VOICE_RATE = "-10%"
-VOICE_PITCH = "-8Hz"
+# Newer, natural deep male voice (no heavy pitch-shifting = no robotic artifacts)
+VOICE_NAME = "en-US-BrianMultilingualNeural"
+VOICE_RATE = "-8%"
+VOICE_PITCH = "-2Hz"
 
 def fetch_love_poem():
     res = requests.get("https://poetrydb.org/title/love", timeout=15)
@@ -30,7 +30,13 @@ def fetch_love_poem():
     return title, author, body
 
 def generate_voiceover(title, author, body, output_audio="voice.mp3"):
-    spoken_text = f"{title}.\n\n{body}\n\nBy {author}."
+    # Add natural breathing pauses between lines for a human reading cadence
+    paced_body = "\n".join(
+        line if line.strip().endswith((".", ",", "!", "?", ";", ":")) else f"{line},"
+        for line in body.split("\n") if line.strip()
+    )
+    spoken_text = f"{title}...\n\n{paced_body}\n\n... By {author}."
+
     async def _save():
         communicate = edge_tts.Communicate(
             spoken_text, voice=VOICE_NAME, rate=VOICE_RATE, pitch=VOICE_PITCH
@@ -38,19 +44,17 @@ def generate_voiceover(title, author, body, output_audio="voice.mp3"):
         await communicate.save(output_audio)
     asyncio.run(_save())
 
-    # Measure exact length of the voiceover using ffprobe
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", output_audio],
         capture_output=True, text=True, check=True
     )
     voice_duration = float(result.stdout.strip())
-    # Add 2 seconds of breathing room, minimum 15s, max 58s (YouTube Shorts limit)
-    total_duration = min(max(voice_duration + 2.0, 15.0), 58.0)
+    total_duration = min(max(voice_duration + 2.5, 15.0), 58.0)
     return output_audio, f"{total_duration:.2f}"
 
 def create_video(title, author, body, output_path="output.mp4"):
-    # 1. Generate the deep male voiceover
+    # 1. Generate the human-like deep male voiceover
     voice_file, duration = generate_voiceover(title, author, body)
     print(f"Generated voiceover ({duration}s)")
 
@@ -98,7 +102,9 @@ def create_video(title, author, body, output_path="output.mp4"):
     draw_with_shadow((540, 1460), author_text, author_font, theme["author"], spacing=10)
     txt_layer.save("text.png")
 
-    # 5. Mix moving background + still text + voiceover + soft background music
+    # 5. Studio podcast-mic EQ on voice (warm bass boost + soft treble + compression)
+    voice_eq = "adelay=600|600,bass=g=6:f=110:w=0.6,treble=g=-2:f=4500,acompressor=threshold=-18dB:ratio=3:attack=20:release=200,apad,volume=1.35"
+
     music_files = [
         f for f in glob.glob("**/*.mp3", recursive=True)
         if os.path.basename(f) != "voice.mp3"
@@ -109,8 +115,8 @@ def create_video(title, author, body, output_path="output.mp4"):
         filter_complex = (
             "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
             "[bg][1:v]overlay=0:0,format=yuv420p[outv];"
-            "[2:a]adelay=500|500,apad,volume=1.3[v];"
-            "[3:a]volume=0.18[m];"
+            f"[2:a]{voice_eq}[v];"
+            "[3:a]volume=0.16[m];"
             "[v][m]amix=inputs=2:duration=shortest[outa]"
         )
         cmd = [
@@ -125,7 +131,7 @@ def create_video(title, author, body, output_path="output.mp4"):
         filter_complex = (
             "[0:v]crop=1080:1920:x='(iw-ow)/2+14*sin(t*1.5)':y='(ih-oh)/2+14*cos(t*1.2)'[bg];"
             "[bg][1:v]overlay=0:0,format=yuv420p[outv];"
-            "[2:a]adelay=500|500,apad,volume=1.3[outa]"
+            f"[2:a]{voice_eq}[outa]"
         )
         cmd = [
             "ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-i", "bg.png",
