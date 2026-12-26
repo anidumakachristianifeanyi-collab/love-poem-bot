@@ -1,11 +1,9 @@
-import asyncio
 import json
 import os
 import random
 import subprocess
 import textwrap
 import time
-import edge_tts
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from google.oauth2.credentials import Credentials
@@ -13,16 +11,15 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 # --- EASY SETTINGS ---
-WATERMARK = "@DailyLifeQuotes"      # Change to your channel handle (or "" to hide it)
-USE_BLACK_BACKGROUND = True         # True = pure black screen like the Short; False = use your photos
-VOICE_NAME = "en-US-AndrewNeural"   # Deep, calm male voice (or "en-GB-RyanNeural", "en-US-BrianNeural")
-VOICE_RATE = "-10%"                 # Slightly slower for emotional, spoken-word pacing
-PAUSE_BETWEEN_LINES = 0.55          # Seconds of breathing room between thoughts
-MUSIC_VOLUME = 0.18                 # Background music volume (0.18 = 18%, soft under voice)
+VIDEO_DURATION = "15"               # Length of video in seconds
+TEXT_POSITION_Y = 1420              # Y-coordinate for text (1420 = lower portion, ~75% down)
+FONT_SIZE = 36                      # Modest, delicate, readable text size
+LINE_WIDTH = 34                     # Characters per line wrapping
+MUSIC_VOLUME = 0.25                 # Volume of background music
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 AUDIO_EXTS = (".mp3", ".wav", ".m4a")
-IGNORE_FILES = {"frame.png", "output.mp4", "voice_video.mp4", "slides.txt", "segments.txt"}
+IGNORE_FILES = {"frame.png", "output.mp4"}
 GRAPH_API_VERSION = "v27.0"
 
 TOPICS = [
@@ -43,7 +40,7 @@ def find_media_files():
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for f in files:
             low = f.lower()
-            if low in IGNORE_FILES or low.startswith(("slide_", "voice_", "seg_")):
+            if low in IGNORE_FILES:
                 continue
             full_path = os.path.join(root, f)
             if low.endswith(IMAGE_EXTS):
@@ -59,14 +56,13 @@ def generate_life_quote():
 
     if api_key:
         prompt = (
-            f"Write an original, deeply relatable spoken-word life reflection or motivational speech "
+            f"Write an original, deeply relatable spoken-word life reflection or motivational quote "
             f"about: {topic}. "
-            "Do NOT write a rhyming poem. Write natural, modern, conversational prose that feels like "
-            "a viral 30-second motivational Short—calm, honest, and emotionally resonant. "
+            "Do NOT write a poem. Write one concise, modern, emotional 2-sentence thought that feels like "
+            "a viral motivational quote—calm, honest, and comforting. "
             "Return ONLY valid JSON with two keys: "
-            '"title" (a short catchy 4-to-7 word hook for YouTube Shorts, no hashtags) and '
-            '"lines" (a list of 5 to 6 short, punchy sentences or phrases, each 8 to 16 words long, '
-            "ending on a memorable closing thought)."
+            '"title" (a short catchy 4-to-7 word hook for YouTube, no hashtags) and '
+            '"quote" (the full quote, maximum 22 to 32 words total, very fluid and meaningful).'
         )
         try:
             res = requests.post(
@@ -74,7 +70,7 @@ def generate_life_quote():
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {
-                        "temperature": 0.9,
+                        "temperature": 0.85,
                         "responseMimeType": "application/json",
                     },
                 },
@@ -84,128 +80,73 @@ def generate_life_quote():
             raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
             data = json.loads(raw_text)
             title = data["title"].strip()
-            lines = [line.strip() for line in data["lines"] if line.strip()]
-            if title and len(lines) >= 3:
-                print(f"Generated via Gemini ({topic}): {title}")
-                return title, lines
+            quote = data["quote"].strip()
+            if title and quote:
+                print(f"Generated quote ({topic}): {quote}")
+                return title, quote
         except Exception as e:
-            print("Gemini generation failed, using fallback quote:", e)
+            print("Gemini generation failed, using fallback:", e)
 
-    # Backup reflection if API key is missing or temporarily unavailable
     return (
-        "You don't have to announce your growth",
-        [
-            "Some of the most important chapters of your life happen in silence.",
-            "You stop explaining yourself to people who already decided to misunderstand you.",
-            "You start choosing peace over proving a point.",
-            "You realize that real strength is staying soft in a world that tried to harden you.",
-            "Keep building quietly—the right people will feel the difference without you saying a word.",
-        ],
+        "Peace over noise",
+        "Sometimes peace means quietly outgrowing what no longer serves your soul. You don't have to explain your growth; just protect your peace."
     )
 
 
-async def _save_tts(text, out_mp3):
-    communicate = edge_tts.Communicate(text, VOICE_NAME, rate=VOICE_RATE)
-    await communicate.save(out_mp3)
+def create_static_video(quote_text, output_path="output.mp4"):
+    bg_files, music_files = find_media_files()
 
-
-def generate_voiceover(text, out_mp3):
-    asyncio.run(_save_tts(text, out_mp3))
-
-
-def get_audio_duration(audio_path):
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        audio_path
-    ]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return float(result.stdout.strip())
-
-
-def render_slide_image(bg_path, text, output_png):
-    if USE_BLACK_BACKGROUND or not bg_path:
-        frame = Image.new("RGBA", (1080, 1920), color=(0, 0, 0, 255))
+    if bg_files:
+        chosen_bg = random.choice(bg_files)
+        print(f"Using background photo: {chosen_bg}")
+        bg = Image.open(chosen_bg).convert("RGBA").resize((1080, 1920))
     else:
-        bg = Image.open(bg_path).convert("RGBA").resize((1080, 1920))
-        overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 130))
-        frame = Image.alpha_composite(bg, overlay)
+        print("No background images found, using default dark background.")
+        bg = Image.new("RGBA", (1080, 1920), color=(15, 14, 18, 255))
 
+    # Soft dark vignette overlay on the lower portion so white text is smooth & legible
+    overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    overlay_draw = ImageDraw.Draw(overlay)
+
+    for y in range(1100, 1800):
+        alpha = int((y - 1100) / 700 * 90)
+        overlay_draw.line([(0, y), (1080, y)], fill=(0, 0, 0, alpha))
+
+    frame = Image.alpha_composite(bg, overlay)
     draw = ImageDraw.Draw(frame)
 
-    main_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 44)
-    wm_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+    quote_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", FONT_SIZE)
+    wrapped_quote = textwrap.fill(quote_text, width=LINE_WIDTH)
 
-    wrapped = "\n".join(textwrap.fill(part, width=28) for part in text.split("\n"))
-    draw.multiline_text((540, 960), wrapped, fill=(255, 255, 255, 255), font=main_font, anchor="mm", align="center", spacing=20)
+    # Render quote smoothly in the lower portion with a subtle shadow
+    draw.multiline_text((541, TEXT_POSITION_Y + 1), wrapped_quote, fill=(0, 0, 0, 140), font=quote_font, anchor="mm", align="center", spacing=12)
+    draw.multiline_text((540, TEXT_POSITION_Y), wrapped_quote, fill=(255, 255, 255, 245), font=quote_font, anchor="mm", align="center", spacing=12)
 
-    if WATERMARK:
-        draw.text((540, 1520), WATERMARK, fill=(255, 255, 255, 110), font=wm_font, anchor="mm")
-
-    frame.convert("RGB").save(output_png)
-
-
-def create_video(lines, output_path="output.mp4"):
-    bg_files, music_files = find_media_files()
-    random.shuffle(bg_files)
-
-    segment_lines = []
-    total_seconds = 0.0
-
-    for idx, text in enumerate(lines):
-        bg_path = bg_files[idx % len(bg_files)] if bg_files else None
-        slide_png = f"slide_{idx}.png"
-        voice_mp3 = f"voice_{idx}.mp3"
-        seg_mp4 = f"seg_{idx}.mp4"
-
-        render_slide_image(bg_path, text, slide_png)
-        generate_voiceover(text, voice_mp3)
-
-        dur = get_audio_duration(voice_mp3) + PAUSE_BETWEEN_LINES
-        total_seconds += dur
-
-        cmd_seg = [
-            "ffmpeg", "-y",
-            "-loop", "1", "-i", slide_png,
-            "-i", voice_mp3,
-            "-af", f"apad=pad_dur={PAUSE_BETWEEN_LINES}",
-            "-t", f"{dur:.3f}",
-            "-c:v", "libx264", "-tune", "stillimage",
-            "-pix_fmt", "yuv420p", "-r", "30",
-            "-c:a", "aac", "-ar", "44100", "-ac", "2",
-            seg_mp4
-        ]
-        subprocess.run(cmd_seg, check=True)
-        segment_lines.append(f"file '{seg_mp4}'")
-
-    with open("segments.txt", "w") as f:
-        f.write("\n".join(segment_lines))
-
-    print(f"Built {len(lines)} voice-synced segments ({total_seconds:.1f}s total) using {VOICE_NAME}.")
-
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "segments.txt",
-        "-c", "copy", "voice_video.mp4"
-    ], check=True)
+    frame.convert("RGB").save("frame.png")
 
     if music_files:
         chosen_music = random.choice(music_files)
-        print(f"Mixing background music ({len(music_files)} available): {chosen_music}")
-        cmd_mix = [
+        print(f"Mixing background music: {chosen_music}")
+        cmd = [
             "ffmpeg", "-y",
-            "-i", "voice_video.mp4",
+            "-loop", "1", "-framerate", "30", "-i", "frame.png",
             "-stream_loop", "-1", "-i", chosen_music,
-            "-filter_complex",
-            f"[0:a]volume=1.0[v];[1:a]volume={MUSIC_VOLUME}[m];[v][m]amix=inputs=2:duration=first:dropout_transition=2[a]",
-            "-map", "0:v", "-map", "[a]",
-            "-c:v", "copy", "-c:a", "aac",
-            output_path
+            "-filter_complex", f"[1:a]volume={MUSIC_VOLUME}[music]",
+            "-map", "0:v", "-map", "[music]",
+            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+            "-t", VIDEO_DURATION, "-r", "30", output_path
         ]
-        subprocess.run(cmd_mix, check=True)
     else:
-        os.replace("voice_video.mp4", output_path)
+        print("No music files found, creating silent static video.")
+        cmd = [
+            "ffmpeg", "-y",
+            "-loop", "1", "-framerate", "30", "-i", "frame.png",
+            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-t", VIDEO_DURATION, "-r", "30", output_path
+        ]
 
+    subprocess.run(cmd, check=True)
     return output_path
 
 
@@ -355,9 +296,9 @@ def post_to_instagram_reels(video_path: str, caption: str):
 
 
 if __name__ == "__main__":
-    title, lines = generate_life_quote()
-    video_file = create_video(lines)
-    caption = f"{title}\n\n#lifequotes #motivation #mindset #deepthoughts #inspirationalquotes #reels"
+    title, quote = generate_life_quote()
+    video_file = create_static_video(quote)
+    caption = f"{quote}\n\n#lifequotes #motivation #mindset #deepthoughts #inspirationalquotes #reels"
 
     try:
         upload_to_youtube(video_file, title, caption)
