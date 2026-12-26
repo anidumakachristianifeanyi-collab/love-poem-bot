@@ -12,9 +12,11 @@ from googleapiclient.http import MediaFileUpload
 
 # --- EASY SETTINGS ---
 VIDEO_DURATION = "15"               # Length of video in seconds
-TEXT_POSITION_Y = 1420              # Y-coordinate for text (1420 = lower portion, ~75% down)
-FONT_SIZE = 36                      # Modest, delicate, readable text size
-LINE_WIDTH = 34                     # Characters per line wrapping
+TEXT_POSITION_Y = 960               # Exact vertical center of 1920px screen
+FONT_PATH = "Lora-Regular.ttf"      # Upload Lora-Regular.ttf to your repo (falls back automatically if missing)
+FONT_SIZE = 42                      # Balanced, smooth size for Lora in the center
+LINE_WIDTH = 30                     # Characters per line wrapping
+OVERLAY_OPACITY = 95                # Subtle dark tint (0-255) so centered white text pops cleanly
 MUSIC_VOLUME = 0.25                 # Volume of background music
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
@@ -93,6 +95,14 @@ def generate_life_quote():
     )
 
 
+def load_quote_font():
+    if os.path.exists(FONT_PATH):
+        print(f"Using custom font: {FONT_PATH}")
+        return ImageFont.truetype(FONT_PATH, FONT_SIZE)
+    print(f"{FONT_PATH} not found in repo, falling back to DejaVuSerif.")
+    return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", FONT_SIZE)
+
+
 def create_static_video(quote_text, output_path="output.mp4"):
     bg_files, music_files = find_media_files()
 
@@ -104,23 +114,17 @@ def create_static_video(quote_text, output_path="output.mp4"):
         print("No background images found, using default dark background.")
         bg = Image.new("RGBA", (1080, 1920), color=(15, 14, 18, 255))
 
-    # Soft dark vignette overlay on the lower portion so white text is smooth & legible
-    overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    overlay_draw = ImageDraw.Draw(overlay)
-
-    for y in range(1100, 1800):
-        alpha = int((y - 1100) / 700 * 90)
-        overlay_draw.line([(0, y), (1080, y)], fill=(0, 0, 0, alpha))
-
+    # Even, subtle dark overlay so centered white text is smooth and readable
+    overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, OVERLAY_OPACITY))
     frame = Image.alpha_composite(bg, overlay)
     draw = ImageDraw.Draw(frame)
 
-    quote_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", FONT_SIZE)
+    quote_font = load_quote_font()
     wrapped_quote = textwrap.fill(quote_text, width=LINE_WIDTH)
 
-    # Render quote smoothly in the lower portion with a subtle shadow
-    draw.multiline_text((541, TEXT_POSITION_Y + 1), wrapped_quote, fill=(0, 0, 0, 140), font=quote_font, anchor="mm", align="center", spacing=12)
-    draw.multiline_text((540, TEXT_POSITION_Y), wrapped_quote, fill=(255, 255, 255, 245), font=quote_font, anchor="mm", align="center", spacing=12)
+    # Render quote smoothly in the exact center with a subtle drop shadow
+    draw.multiline_text((542, TEXT_POSITION_Y + 2), wrapped_quote, fill=(0, 0, 0, 150), font=quote_font, anchor="mm", align="center", spacing=16)
+    draw.multiline_text((540, TEXT_POSITION_Y), wrapped_quote, fill=(255, 255, 255, 248), font=quote_font, anchor="mm", align="center", spacing=16)
 
     frame.convert("RGB").save("frame.png")
 
