@@ -23,6 +23,7 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 AUDIO_EXTS = (".mp3", ".wav", ".m4a")
 IGNORE_FILES = {"frame.png", "output.mp4"}
 GRAPH_API_VERSION = "v27.0"
+GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
 
 TOPICS = [
     "quietly outgrowing people and places that no longer fit your peace",
@@ -66,28 +67,29 @@ def generate_life_quote():
             '"title" (a short catchy 4-to-7 word hook for YouTube, no hashtags) and '
             '"quote" (the full quote, maximum 22 to 32 words total, very fluid and meaningful).'
         )
-        try:
-            res = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.85,
-                        "responseMimeType": "application/json",
+        for model in GEMINI_MODELS:
+            try:
+                res = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.85,
+                            "responseMimeType": "application/json",
+                        },
                     },
-                },
-                timeout=30,
-            )
-            res.raise_for_status()
-            raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
-            data = json.loads(raw_text)
-            title = data["title"].strip()
-            quote = data["quote"].strip()
-            if title and quote:
-                print(f"Generated quote ({topic}): {quote}")
-                return title, quote
-        except Exception as e:
-            print("Gemini generation failed, using fallback:", e)
+                    timeout=30,
+                )
+                res.raise_for_status()
+                raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+                data = json.loads(raw_text)
+                title = data["title"].strip()
+                quote = data["quote"].strip()
+                if title and quote:
+                    print(f"Generated quote via {model} ({topic}): {quote}")
+                    return title, quote
+            except Exception as e:
+                print(f"Gemini generation failed on {model}:", e)
 
     return (
         "Peace over noise",
