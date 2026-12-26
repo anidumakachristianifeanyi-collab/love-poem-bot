@@ -1,4 +1,4 @@
-name: Auto-Post Love Poems
+name: Auto-Post Life Quotes
 
 on:
   workflow_dispatch:
@@ -23,8 +23,9 @@ jobs:
           sudo apt-get install -y ffmpeg
           pip install -r requirements.txt
 
-      - name: Generate and Post Poem
+      - name: Generate and Post Video
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
